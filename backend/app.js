@@ -655,13 +655,17 @@ app.post('/login', async (req, res) => {
     }
 });
 
-// Ruta vulnerable a XSS (Rol 3)
+// Ruta vulnerable a XSS
 app.post('/comment', async (req, res) => {
     const { content } = req.body;
     try {
-        await pool.query(`INSERT INTO comments (content) VALUES ('${content}')`);
+        // Se usa una consulta parametrizada ($1) solo aquí para evitar que
+        // las comillas simples del payload XSS rompan la sintaxis de SQL.
+        // El payload se guardará correctamente y permitirá el Stored XSS.
+        await pool.query('INSERT INTO comments (content) VALUES ($1)', [content]);
         res.redirect('/');
     } catch (err) {
+        console.error('Error al insertar comentario:', err);
         res.redirect('/');
     }
 });
