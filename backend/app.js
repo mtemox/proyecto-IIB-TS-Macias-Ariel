@@ -1,18 +1,73 @@
 const express = require('express');
 const { Pool } = require('pg');
 const app = express();
-const port = 3000;
+const port = process.env.PORT || 3000;
 
 app.use(express.urlencoded({ extended: true }));
 
-// Configuración de la conexión a PostgreSQL
-const pool = new Pool({
-    host: process.env.DB_HOST || 'db',
-    user: process.env.DB_USER || 'admin',
-    password: process.env.DB_PASSWORD || 'supersecretpassword',
-    database: process.env.DB_NAME || 'seguridad_db',
-    port: 5432,
-});
+// Configuración de la conexión a PostgreSQL (Soporta Nube y Docker)
+let pool;
+if (process.env.DATABASE_URL) {
+    // Si existe DATABASE_URL, estamos en la nube (Railway/Render)
+    pool = new Pool({
+        connectionString: process.env.DATABASE_URL,
+        ssl: { rejectUnauthorized: false }
+    });
+} else {
+    // Entorno local con Docker
+    pool = new Pool({
+        host: process.env.DB_HOST || 'db',
+        user: process.env.DB_USER || 'admin',
+        password: process.env.DB_PASSWORD || 'supersecretpassword',
+        database: process.env.DB_NAME || 'seguridad_db',
+        port: 5432,
+    });
+}
+
+// Auto-inicialización de la base de datos (Para despliegues en la nube)
+async function initializeDatabase() {
+    try {
+        await pool.query(`
+            CREATE TABLE IF NOT EXISTS users (
+                id SERIAL PRIMARY KEY,
+                username VARCHAR(50),
+                password VARCHAR(50),
+                role VARCHAR(20)
+            );
+        `);
+        
+        await pool.query(`
+            CREATE TABLE IF NOT EXISTS comments (
+                id SERIAL PRIMARY KEY,
+                content TEXT
+            );
+        `);
+
+        // Poblar datos si las tablas están vacías
+        const usersCount = await pool.query('SELECT COUNT(*) FROM users');
+        if (parseInt(usersCount.rows[0].count) === 0) {
+            await pool.query(`
+                INSERT INTO users (username, password, role) VALUES 
+                ('admin', 'admin123', 'administrator'),
+                ('juan_lucero', 'password2026', 'student'),
+                ('profesor', 'epn2026A', 'instructor');
+            `);
+            console.log('Tabla de usuarios inicializada con datos de prueba.');
+        }
+
+        const commentsCount = await pool.query('SELECT COUNT(*) FROM comments');
+        if (parseInt(commentsCount.rows[0].count) === 0) {
+            await pool.query(`
+                INSERT INTO comments (content) VALUES 
+                ('¡Bienvenidos al laboratorio de Tecnologías de Seguridad!'),
+                ('Recuerden que la ética va ante todo.');
+            `);
+            console.log('Tabla de comentarios inicializada con datos de prueba.');
+        }
+    } catch (err) {
+        console.error('Error inicializando la base de datos:', err);
+    }
+}
 
 const renderHTML = (message = '', comments = []) => {
     const visibleComments = comments.filter(c => c.content && String(c.content).trim());
@@ -611,6 +666,7 @@ app.post('/comment', async (req, res) => {
     }
 });
 
-app.listen(port, () => {
-    console.log(`Servidor de pruebas levantado en http://localhost:${port}`);
+app.listen(port, async () => {
+    await initializeDatabase();
+    console.log(`Servidor de pruebas levantado en el puerto ${port}`);
 });
